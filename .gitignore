@@ -1,0 +1,16 @@
+# secrets and local state
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+*.pem
+*.key
+
+# tooling
+node_modules/
+coverage/
+.DS_Store
+*.log
