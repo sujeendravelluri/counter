@@ -1,67 +1,110 @@
 # Counter
 
-A small stationery shop with an **intent-based interface**. Type what you want ("add 2 field notebooks and apply WELCOME10", "why did my payment fail?", "show failed payments from yesterday") and Counter turns it into a plan, shows you the steps, checks your permissions, runs them against the real shop, verifies the result and writes it to a tamper-evident audit trail.
+**Say what you need. Counter does the clicking.**
+
+Counter is a stationery shop with an intent-based interface. Type a goal in plain words, see the exact steps it will take, and watch it run against the real shop with your permissions checked at every step. Every change is verified and written to a tamper-evident audit trail.
+
+**Live demo: https://counter-a7as.onrender.com**
+
+> The demo runs on a free plan, so the first load after a quiet spell can take up to a minute while it wakes up.
 
 Built for SpectoV National Hackathon, Track 2 (Web Development), problem **SNH-WD-05, WebIntentOS**.
 
-## Run it
+## Try it
 
-Needs Node 22 or newer.
+Sign in with any demo account. The password for all of them is `counter-demo-2026`.
+
+| Account | Role | Things to type into the ask bar |
+| --- | --- | --- |
+| `maya@counter.test` | Customer | `Show notebooks under 500` · `Why did my last payment fail?` · `Retry the payment on my last order with UPI` |
+| `agent@counter.test` | Support agent | `Show failed payments from yesterday` · `Investigate today's failed transactions` |
+| `admin@counter.test` | Admin | `Set the Brass Pen price to 1199` · `Prepare a revenue report for last month` |
+
+Press **Ctrl K** (or **Cmd K**) to jump to the ask bar. Anything that changes data or money asks you to confirm first.
+
+## How a request is handled
+
+1. **Read.** A deterministic grammar picks one intent from a fixed list and pulls out order numbers, products, quantities, coupons, price limits and time ranges (in IST). Prompt-injection phrasing is refused and logged.
+2. **Check.** Each step declares the permission it needs. Your role is checked when the plan is made and again when it runs.
+3. **Plan.** You see the steps, with the permission each one needs. If something is ambiguous (which order?) Counter asks instead of guessing.
+4. **Run.** Steps run against the real database. A bank timeout is retried once. Known failures offer a way to recover.
+5. **Verify.** After each step the result is read back from the database. The outcome goes into a hash-chained audit log that an admin can verify.
+
+There is no LLM in the loop. The planner can only choose from an allow-list of typed actions, so it cannot be talked into doing something else, and it works offline. An LLM could be added as a second parser in front of `grammar.js`; its output would still have to pass the same schemas and permission checks.
+
+## Security
+
+The app is built to survive the usual "is this vibecoded?" checks, and each one has an automated test (`test/vibecheck.test.js`).
+
+| Check | What happens |
+| --- | --- |
+| Type `/admin` | Guests are sent to sign in. Customers get 403. |
+| Change the ID in the URL | Order references are random, and someone else's order looks the same as a missing one. |
+| API key in the browser | No secrets reach the client. Config comes from the environment only. |
+| Edit the price | Prices come from the database. Client-sent prices and totals are rejected. |
+| Order -1 items | Quantity is validated 1 to 10 and backed by database constraints. |
+| Fake a payment | Orders are paid only through a signed, replay-protected webhook. |
+| Redeem it 100 times | One use per user, with an atomic global cap. |
+| Admin at signup | The signup schema has no role field. Every new account is a customer. |
+| Guess the login code | Rate limits, account lockout, uniform errors, scrypt hashing. |
+| Prompt inject your AI | Deterministic planner, allow-listed actions, re-checked permissions. |
+| Script in your username | DOM is built with text nodes only, plus a strict CSP and name validation. |
+| Upload a non-photo | Avatars are checked by file signature and size, stored under random names. |
+| `.env` in Git | Ignored by git, blank `.env.example`, and a CI secret scan. |
+| Query your database | Every query is parameterised, with whitelisted sort columns. |
+
+Full details, with the file and test for each check, are in [SECURITY.md](SECURITY.md).
+
+## Admin console
+
+Staff get an overview, orders, payments, revenue reports (with chart and CSV export), pricing (admin only) and the audit trail.
+
+## Run it locally
+
+You need Node 22 or newer.
 
 ```bash
 npm install
-npm run demo        # seeds demo data and starts on http://localhost:3000
+npm run demo        # http://localhost:3000, with demo data
 ```
 
-Demo accounts (password `counter-demo-2026`):
+| Command | What it does |
+| --- | --- |
+| `npm start` | Start with an empty database |
+| `npm run demo` | Start with demo accounts and sample orders |
+| `npm test` | Run all 80 tests |
+| `npm run scan:secrets` | Look for committed secrets |
+| `npm run seed -- --reset` | Rebuild the demo database from scratch |
 
-| Email | Role | Try |
-| --- | --- | --- |
-| `maya@counter.test` | customer | "Why did my last payment fail?", "Retry the payment on my last order with UPI" |
-| `agent@counter.test` | support agent | "Show failed payments from yesterday", "Investigate today's failed transactions" |
-| `admin@counter.test` | admin | "Set the Brass Pen price to 1199", "Prepare a revenue report for last month" |
+To create the first admin without demo mode, set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. See `.env.example`.
 
-Without `--demo` the app starts empty. Create the first admin with `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the environment (see `.env.example`).
+## Deploy
 
-```bash
-npm test            # 80 tests, includes the 14 "vibecoded" checks
-npm run scan:secrets
-npm run seed -- --reset
-```
-
-## What the intent engine does
-
-Every request goes through the same pipeline, in `server/intent/`:
-
-1. **guard** refuses prompt-injection phrasing and logs it.
-2. **grammar** matches the text to one intent from a fixed list and pulls out entities (order numbers, products, quantities, coupon codes, price ceilings, time ranges in IST).
-3. **planner** resolves those entities against real data and stops to ask when something is ambiguous ("Which order?") or invalid.
-4. **actions** are typed, allow-listed steps. Each declares the permission it needs, a zod schema for its arguments, a `verify()` that reads the result back from the database, and a `recover()` for known failures.
-5. **engine** stores the plan (single use, 5 minute expiry), re-checks permissions when it runs, asks for confirmation before anything that changes data or money, retries a gateway timeout once, and records every step in the audit log.
-
-The planner is deterministic. There is no LLM call, so it cannot be talked into doing something outside the action list, and it works offline. An LLM could be added as a second parser in front of `grammar.js`; its output would still have to pass the same schemas and permission checks.
-
-## Project layout
-
-```
-server/        Express 5 API, SQLite (better-sqlite3), services, intent engine
-public/        Single page app in plain ES modules, no build step, no inline scripts
-test/          node:test suites, including test/vibecheck.test.js
-scripts/       seed.js, scan-secrets.js
-```
-
-The payment provider is a sandbox. Payments only become "paid" through an HMAC-signed webhook, the same path a real gateway would use.
-
-## Configuration
-
-See `.env.example`. In production the server refuses to boot without `PAYMENT_WEBHOOK_SECRET` (32+ characters). Secrets are read from the environment only and nothing secret is sent to the browser.
+The repo includes a `render.yaml`. In Render choose **New, Blueprint**, pick this repo and apply. A `Dockerfile` is included for other hosts:
 
 ```bash
 docker build -t counter .
 docker run -p 3000:3000 -e PAYMENT_WEBHOOK_SECRET=$(openssl rand -hex 32) -v counter-data:/data counter
 ```
 
-Security notes and a map of each of the 14 checks to the code and test that covers it are in [SECURITY.md](SECURITY.md).
+In production the server refuses to start without `PAYMENT_WEBHOOK_SECRET` (32 or more characters). The free Render plan has no persistent disk, so the database is recreated with demo data on each restart. For a real shop, remove `DEMO_MODE` and attach a disk through `DATA_DIR`.
+
+## Project layout
+
+```
+server/    Express 5 API, SQLite, services, intent engine (server/intent)
+public/    Single page app in plain ES modules, no build step
+test/      node:test suites
+scripts/   seed and secret-scan scripts
+```
+
+**Stack:** Node 22, Express 5, better-sqlite3, zod, helmet, vanilla JavaScript, self-hosted IBM Plex and Newsreader fonts.
+
+## Known limits
+
+- The payment provider is a sandbox. A real gateway needs its own credentials and signature scheme.
+- Rate limits and lockouts are kept in memory, so run a single instance or move them to Redis.
+- The planner understands a fixed set of phrasings. That is a deliberate trade for predictability and safety.
 
 ## Licence
 
